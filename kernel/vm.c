@@ -489,3 +489,48 @@ ismapped(pagetable_t pagetable, uint64 va)
   }
   return 0;
 }
+
+static void
+vmprintwalk(pagetable_t pt, int level, uint64 base)
+{
+  for (int i = 0; i < 512; i++) {
+    uint64 va = base | ((uint64)i << PXSHIFT(level));
+    if (va >= MAXVA - 2 * PGSIZE)
+      return; // skip trapframe and trampoline
+    pte_t pte = pt[i];
+    if ((pte & PTE_V) == 0)
+      continue;
+    for (int d = level; d < 3; d++)
+      printk("| ");
+    printk("%d va=%p pte=%p pa=%p", i, (void *)va, (void *)pte, (void *)PTE2PA(pte));
+    if (pte & (PTE_R | PTE_W | PTE_X)) {
+      printk(" %c%c%c%c\n", (pte & PTE_R) ? 'R' : '-', (pte & PTE_W) ? 'W' : '-',
+             (pte & PTE_X) ? 'X' : '-', (pte & PTE_U) ? 'U' : '-');
+    } else {
+      printk("\n");
+      vmprintwalk((pagetable_t)PTE2PA(pte), level - 1, va);
+    }
+  }
+}
+
+// Print a page table: root, then every valid PTE depth first.
+// %p prints 0x followed by 16 zero-padded hex digits (same as 0x%016lx).
+void
+vmprint(pagetable_t pt)
+{
+  printk("root %p\n", pt);
+  vmprintwalk(pt, 2, 0);
+}
+
+// Count page-table pages, including the root.
+uint64
+vmptpages(pagetable_t pt)
+{
+  uint64 n = 1;
+  for (int i = 0; i < 512; i++) {
+    pte_t pte = pt[i];
+    if ((pte & PTE_V) && (pte & (PTE_R | PTE_W | PTE_X)) == 0)
+      n += vmptpages((pagetable_t)PTE2PA(pte));
+  }
+  return n;
+}
